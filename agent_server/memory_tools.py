@@ -5,26 +5,43 @@ Provides tools for:
 - Searching long-term knowledge (hybrid retrieval)
 - Saving memories from conversations
 - GDPR controls: view, delete, export (Art. 15, 17, 20)
+
+User isolation: _authenticated_user_id is set per-request by the agent runner.
+Memory tools use this instead of trusting a user_id parameter from Claude.
 """
 
 import json
 import logging
+from contextvars import ContextVar
 from typing import Optional
 
 from langchain_core.tools import tool
 
 logger = logging.getLogger(__name__)
 
+# Per-request authenticated user identity — set by agent.py before tool execution
+_authenticated_user_id: ContextVar[str] = ContextVar("_authenticated_user_id", default="")
 
-async def _resolve_user(user_id: str = "anonymous"):
-    """Resolve user UUID from external user_id. Returns (uuid, user_id) or (None, user_id)."""
+
+def set_memory_user(user_id: str):
+    """Set the authenticated user ID for memory operations in this request."""
+    _authenticated_user_id.set(user_id)
+
+
+async def _resolve_user(user_id_hint: str = "anonymous"):
+    """Resolve user UUID from authenticated context. Falls back to hint if no context."""
+    # Prefer the authenticated user from request context
+    auth_user = _authenticated_user_id.get("")
+    effective_id = auth_user if auth_user else user_id_hint
+    if not effective_id or effective_id == "anonymous":
+        logger.warning("Memory operation with no authenticated user — using 'anonymous'")
     try:
         from agent_server.db_schema import get_or_create_user
-        user = await get_or_create_user(user_id)
-        return str(user["id"]), user_id
+        user = await get_or_create_user(effective_id)
+        return str(user["id"]), effective_id
     except Exception as e:
-        logger.warning(f"Could not resolve user for '{user_id}': {e}")
-        return None, user_id
+        logger.warning(f"Could not resolve user for '{effective_id}': {e}")
+        return None, effective_id
 
 
 @tool

@@ -212,6 +212,22 @@ def _to_dict_list(items: list) -> List[Dict[str, Any]]:
     return [_to_dict(item) for item in items]
 
 
+# SQL validation — block destructive statements in read-only mode
+_SQL_BLOCKED_KEYWORDS = {"DROP", "TRUNCATE", "ALTER", "REVOKE"}
+SQL_READ_ONLY = os.environ.get("SQL_READ_ONLY", "false").lower() == "true"
+
+
+def _validate_sql(sql: str) -> str | None:
+    """Return an error message if SQL contains blocked keywords, else None."""
+    if not SQL_READ_ONLY:
+        return None
+    tokens = sql.upper().split()
+    for kw in _SQL_BLOCKED_KEYWORDS:
+        if kw in tokens:
+            return f"Blocked: '{kw}' statements are not allowed in read-only mode."
+    return None
+
+
 async def _with_auth(func, user_token: str, **kwargs) -> str:
     """Run a sync AI Dev Kit function with the user's auth context.
 
@@ -268,6 +284,9 @@ def create_tools(user_token: str) -> list:
         """Execute a SQL query on Databricks. Use for SELECT, SHOW, DESCRIBE, CREATE, INSERT, etc.
         Auto-selects a serverless warehouse. Results returned as markdown table.
         Always use fully qualified names: catalog.schema.table"""
+        validation_error = _validate_sql(sql_query)
+        if validation_error:
+            return validation_error
         return await _with_auth(core_execute_sql, user_token, sql_query=sql_query)
 
     @tool

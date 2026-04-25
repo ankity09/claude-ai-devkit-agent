@@ -7,6 +7,7 @@ USER AUTH FLOW:
   calls so UC permissions are enforced per user (not per SP).
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -43,20 +44,30 @@ FRONTEND_URL = "http://localhost:3000"
 # hit our proxy. Then when Frontend's internal POST /invocations arrives
 # with context.user_id, we look up the cached token.
 _token_cache: dict[str, tuple[str, float]] = {}
+_token_cache_lock = asyncio.Lock()
 TOKEN_TTL = 3500  # slightly under 1 hour
+TOKEN_CACHE_MAX_SIZE = 1000  # prevent unbounded growth
 
 
-def _cache_token(user_id: str, token: str):
-    _token_cache[user_id] = (token, time.time())
-    logger.info(f"Cached user token for {user_id} (len={len(token)})")
+async def _cache_token(user_id: str, token: str):
+    async with _token_cache_lock:
+        # Evict expired entries if cache is large
+        if len(_token_cache) > TOKEN_CACHE_MAX_SIZE:
+            now = time.time()
+            expired = [k for k, (_, ts) in _token_cache.items() if now - ts >= TOKEN_TTL]
+            for k in expired:
+                del _token_cache[k]
+        _token_cache[user_id] = (token, time.time())
+    logger.debug(f"Cached token for user (cache_size={len(_token_cache)})")
 
 
-def _get_cached_token(user_id: str) -> str:
-    if user_id in _token_cache:
-        token, ts = _token_cache[user_id]
-        if time.time() - ts < TOKEN_TTL:
-            return token
-        del _token_cache[user_id]
+async def _get_cached_token(user_id: str) -> str:
+    async with _token_cache_lock:
+        if user_id in _token_cache:
+            token, ts = _token_cache[user_id]
+            if time.time() - ts < TOKEN_TTL:
+                return token
+            del _token_cache[user_id]
     return ""
 
 
@@ -71,25 +82,6 @@ app.add_middleware(
 )
 
 
-def _decode_jwt_scopes(token: str) -> str:
-    """Decode JWT payload to extract scopes (no verification, just inspection)."""
-    try:
-        import base64
-        parts = token.split(".")
-        if len(parts) < 2:
-            return "not-a-jwt"
-        payload = parts[1] + "=" * (4 - len(parts[1]) % 4)
-        decoded = base64.b64decode(payload)
-        import json
-        claims = json.loads(decoded)
-        scope = claims.get("scope", claims.get("scp", "NOT_FOUND"))
-        sub = claims.get("sub", "unknown")
-        exp = claims.get("exp", "unknown")
-        return f"sub={sub}, scope={scope}, exp={exp}"
-    except Exception as e:
-        return f"decode-error: {e}"
-
-
 class UserTokenMiddleware(BaseHTTPMiddleware):
     """
     Capture x-forwarded-access-token from browser requests.
@@ -99,31 +91,27 @@ class UserTokenMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         token = request.headers.get("x-forwarded-access-token", "")
         if token:
-            # DECODE THE JWT to see what scopes it actually has
-            jwt_info = _decode_jwt_scopes(token)
-            logger.info(f"USER TOKEN JWT: {jwt_info}")
-
             # Cache by EVERY possible identifier
-            _cache_token("__latest__", token)  # Always findable
+            await _cache_token("__latest__", token)  # Always findable
 
             email = request.headers.get("x-forwarded-email", "")
             if email:
-                _cache_token(email, token)
+                await _cache_token(email, token)
 
             user_id = request.headers.get("x-databricks-user-id", "")
             if user_id:
-                _cache_token(user_id, token)
+                await _cache_token(user_id, token)
                 # Also cache as "id@workspace" format the frontend might use
                 ws_id = os.environ.get("DATABRICKS_WORKSPACE_ID", "")
                 if ws_id:
-                    _cache_token(f"{user_id}@{ws_id}", token)
+                    await _cache_token(f"{user_id}@{ws_id}", token)
         return await call_next(request)
 
 
 app.add_middleware(UserTokenMiddleware)
 
 
-def _resolve_user_token(body: dict, request: Request) -> str:
+async def _resolve_user_token(body: dict, request: Request) -> str:
     """
     Resolve the user's Databricks token.
 
@@ -135,29 +123,28 @@ def _resolve_user_token(body: dict, request: Request) -> str:
     # 1. Direct header
     token = request.headers.get("x-forwarded-access-token", "")
     if token:
-        logger.info("Using user token from x-forwarded-access-token header")
+        logger.debug("Using user token from x-forwarded-access-token header")
         return token
 
     # 2. Cache by user_id
     context = body.get("context", {})
     user_id = context.get("user_id", "")
     if user_id:
-        cached = _get_cached_token(user_id)
+        cached = await _get_cached_token(user_id)
         if cached:
-            logger.info(f"Using cached user token for '{user_id}'")
+            logger.debug("Using cached user token")
             return cached
 
     # 3. Latest cached token
-    latest = _get_cached_token("__latest__")
+    latest = await _get_cached_token("__latest__")
     if latest:
-        logger.info("Using __latest__ cached user token")
+        logger.debug("Using __latest__ cached user token")
         return latest
 
-    # 4. SP fallback
+    # 4. SP fallback — do NOT log cache keys (may contain user emails)
     logger.warning(
-        f"NO USER TOKEN FOUND. Cache has {len(_token_cache)} entries, "
-        f"keys={list(_token_cache.keys())}, context.user_id='{user_id}'. "
-        f"Falling back to SP token."
+        f"NO USER TOKEN FOUND (cache_size={len(_token_cache)}). "
+        f"Falling back to SP token — UC permissions will NOT be per-user."
     )
     try:
         from databricks.sdk import WorkspaceClient
@@ -220,10 +207,38 @@ async def _stream_sse(text: str):
 
 # --- Endpoints ---
 
+# Simple per-IP rate limiter (no external dependency)
+_rate_limit: dict[str, list[float]] = {}
+_rate_limit_lock = asyncio.Lock()
+RATE_LIMIT_MAX = 20  # requests per window
+RATE_LIMIT_WINDOW = 60  # seconds
+
+
+async def _check_rate_limit(client_ip: str) -> bool:
+    """Return True if request is allowed, False if rate-limited."""
+    now = time.time()
+    async with _rate_limit_lock:
+        if client_ip not in _rate_limit:
+            _rate_limit[client_ip] = []
+        # Prune old entries
+        _rate_limit[client_ip] = [t for t in _rate_limit[client_ip] if now - t < RATE_LIMIT_WINDOW]
+        if len(_rate_limit[client_ip]) >= RATE_LIMIT_MAX:
+            return False
+        _rate_limit[client_ip].append(now)
+        return True
+
+
 @app.post("/invocations")
 async def invocations(request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    if not await _check_rate_limit(client_ip):
+        return JSONResponse(
+            _responses_result("Rate limit exceeded. Please wait before sending more requests."),
+            status_code=429,
+        )
+
     body = await request.json()
-    user_token = _resolve_user_token(body, request)
+    user_token = await _resolve_user_token(body, request)
 
     messages = _extract_messages(body)
     if not messages:

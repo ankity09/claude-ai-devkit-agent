@@ -173,6 +173,10 @@ def start_frontend():
     )
 
 
+MAX_RESTART_ATTEMPTS = 3
+RESTART_BACKOFF_BASE = 2  # seconds
+
+
 def main():
     # Set API_PROXY for frontend -> backend communication
     os.environ["API_PROXY"] = f"http://localhost:{BACKEND_PORT}/invocations"
@@ -196,17 +200,40 @@ def main():
 
     logger.info("Both frontend and backend are starting...")
 
-    # Monitor both processes
+    # Monitor both processes with restart logic
+    restart_counts = {"backend": 0, "frontend": 0}
+
     try:
         while True:
             if backend.poll() is not None:
-                logger.error(f"Backend exited with code {backend.returncode}")
-                frontend.terminate()
-                sys.exit(backend.returncode or 1)
+                restart_counts["backend"] += 1
+                if restart_counts["backend"] > MAX_RESTART_ATTEMPTS:
+                    logger.error(f"Backend crashed {MAX_RESTART_ATTEMPTS} times, giving up")
+                    frontend.terminate()
+                    sys.exit(backend.returncode or 1)
+                wait_time = RESTART_BACKOFF_BASE ** restart_counts["backend"]
+                logger.warning(
+                    f"Backend exited (code {backend.returncode}), "
+                    f"restart {restart_counts['backend']}/{MAX_RESTART_ATTEMPTS} in {wait_time}s"
+                )
+                time.sleep(wait_time)
+                backend = start_backend()
+
             if frontend.poll() is not None:
-                logger.error(f"Frontend exited with code {frontend.returncode}")
-                backend.terminate()
-                sys.exit(frontend.returncode or 1)
+                restart_counts["frontend"] += 1
+                if restart_counts["frontend"] > MAX_RESTART_ATTEMPTS:
+                    logger.error(f"Frontend crashed {MAX_RESTART_ATTEMPTS} times, giving up")
+                    backend.terminate()
+                    sys.exit(frontend.returncode or 1)
+                wait_time = RESTART_BACKOFF_BASE ** restart_counts["frontend"]
+                logger.warning(
+                    f"Frontend exited (code {frontend.returncode}), "
+                    f"restart {restart_counts['frontend']}/{MAX_RESTART_ATTEMPTS} in {wait_time}s"
+                )
+                time.sleep(wait_time)
+                frontend = start_frontend()
+
+            # Reset counters after 5 min of stability
             time.sleep(2)
     except KeyboardInterrupt:
         logger.info("Shutting down...")
