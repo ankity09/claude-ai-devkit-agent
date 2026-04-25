@@ -21,7 +21,7 @@ resources:
           - name: CHAT_PROXY_TIMEOUT_SECONDS
             value: "300"
           - name: DATABRICKS_HOST
-            value: "https://fevm-serverless-stable-trvrmk.cloud.databricks.com"
+            value: "${DATABRICKS_HOST}"  # MUST be set per-workspace — do not leave empty
           - name: LLM_ENDPOINT
             value: "databricks-claude-sonnet-4-6"
           - name: MCP_SERVER_URL
@@ -46,12 +46,12 @@ targets:
     mode: development
     default: true
     workspace:
-      host: https://fevm-serverless-stable-trvrmk.cloud.databricks.com
+      host: ${DATABRICKS_HOST}
 
   prod:
     mode: production
     workspace:
-      host: https://fevm-serverless-stable-trvrmk.cloud.databricks.com
+      host: ${DATABRICKS_HOST}
     resources:
       apps:
         claude_agent:
