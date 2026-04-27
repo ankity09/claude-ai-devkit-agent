@@ -1,0 +1,154 @@
+/* Chat prototypes — shared styles built on DuBois tokens */
+@import url('dubois.css');
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+button { font-family: inherit; }
+
+/* ─── Tool call card (shared across variations) ───────────── */
+.tool-card {
+  display: inline-flex; flex-direction: column; gap: 0;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--background); overflow: hidden; max-width: 100%;
+  box-shadow: var(--shadow-db-xs);
+}
+.tool-card.is-pending { border-color: var(--blue-300); }
+.tool-card-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; font-size: 12px; line-height: 16px;
+  background: var(--secondary);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer; user-select: none;
+}
+.tool-card-head:hover { background: var(--action-default-bg-hover); }
+.tool-card-head .tool-icon {
+  width: 16px; height: 16px; border-radius: 3px;
+  background: var(--blue-200); color: var(--blue-700);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 600;
+}
+.tool-card-head .tool-name {
+  font-family: var(--font-mono); color: var(--foreground); font-weight: 600; font-size: 12px;
+}
+.tool-card-head .tool-status { margin-left: auto; color: var(--muted-foreground); font-size: 11px; }
+.tool-card-head .tool-status.ok { color: var(--success); }
+.tool-card-head .tool-status.err { color: var(--destructive); }
+.tool-card-head .tool-status.pending { color: var(--blue-600); }
+.tool-card-head .chev { color: var(--muted-foreground); transition: transform 120ms; }
+.tool-card-head.open .chev { transform: rotate(90deg); }
+
+.tool-card-body { padding: 8px 10px; font-family: var(--font-mono); font-size: 12px; line-height: 18px; }
+.tool-card-body .row { display: flex; gap: 6px; }
+.tool-card-body .k { color: var(--muted-foreground); }
+.tool-card-body .v { color: var(--foreground); }
+
+.tool-card pre {
+  margin: 0; padding: 8px 10px; background: var(--code-bg);
+  border-top: 1px solid var(--border); font-family: var(--font-mono);
+  font-size: 12px; line-height: 18px; color: var(--foreground);
+  overflow-x: auto; white-space: pre;
+}
+
+.tool-result-table {
+  width: 100%; border-collapse: collapse; font-family: var(--font-sans); font-size: 12px;
+}
+.tool-result-table th, .tool-result-table td {
+  text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border);
+}
+.tool-result-table th {
+  background: var(--secondary); font-weight: 600; color: var(--foreground); font-size: 11px;
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.tool-result-table td.num { font-family: var(--font-mono); text-align: right; color: var(--foreground); }
+
+/* ─── Loading dots ───────────── */
+.dots span { display: inline-block; width: 4px; height: 4px; border-radius: 50%;
+  background: var(--blue-600); margin-right: 3px; animation: dotpulse 1s infinite ease-in-out; }
+.dots span:nth-child(2) { animation-delay: 0.15s; }
+.dots span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes dotpulse { 0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); } 40% { opacity: 1; transform: scale(1); } }
+
+/* ─── Caret cursor when streaming ───────────── */
+.streaming-caret::after {
+  content: ''; display: inline-block; width: 6px; height: 14px;
+  background: var(--primary); margin-left: 2px; vertical-align: text-bottom;
+  animation: blinkc 1s infinite steps(2, start);
+}
+@keyframes blinkc { to { visibility: hidden; } }
+
+/* ─── Markdown-ish bits ───────────── */
+.cm-line { min-height: 20px; }
+.cm-bullet { display: flex; gap: 8px; padding-left: 4px; }
+.cm-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--muted-foreground);
+  margin-top: 8px; flex: 0 0 4px; }
+
+/* ─── Common composer ───────────── */
+.composer-wrap {
+  display: flex; flex-direction: column;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-db-md);
+  padding: 12px 14px 10px;
+}
+.composer-wrap:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(34,114,180,0.12), var(--shadow-db-md);
+}
+.composer-input {
+  width: 100%; border: none; outline: none; resize: none;
+  font-family: var(--font-sans); font-size: 14px; line-height: 22px;
+  color: var(--foreground); background: transparent; min-height: 24px;
+}
+.composer-input::placeholder { color: var(--muted-foreground); }
+.composer-row {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px;
+}
+.composer-row .spacer { flex: 1; }
+.composer-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 8px; border-radius: 4px;
+  font-size: 12px; color: var(--muted-foreground);
+  background: transparent; border: 1px solid var(--border);
+  cursor: pointer;
+}
+.composer-chip:hover { background: var(--action-default-bg-hover); color: var(--foreground); }
+.composer-send {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 4px; border: none;
+  background: var(--primary); color: white; cursor: pointer;
+}
+.composer-send:hover { background: var(--primary-hover); }
+.composer-send:disabled { background: var(--muted); color: var(--muted-foreground); cursor: not-allowed; }
+
+/* ─── Avatars ───────────── */
+.avatar {
+  width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 600; flex-shrink: 0;
+}
+.avatar-user { background: var(--purple-500); color: white; }
+.avatar-ai { background: var(--background); color: var(--foreground);
+  border: 1px solid var(--border); position: relative; overflow: hidden; }
+.avatar-ai::before {
+  content: ''; position: absolute; inset: 2px; border-radius: 50%;
+  background: linear-gradient(135deg, #4299e0 20.5%, #ca42e0 46.91%, #ff5f46 79.5%);
+  opacity: 0.9;
+}
+.avatar-ai svg { position: relative; z-index: 1; color: white; }
+
+/* ─── Slim scrollbars ───────────── */
+.slim-scroll { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.slim-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.slim-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.slim-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* ─── Suggestion chips ───────────── */
+.sugg-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 12px; border-radius: var(--radius-full);
+  font-size: 13px; color: var(--foreground);
+  background: var(--background); border: 1px solid var(--border);
+  cursor: pointer; transition: all 120ms;
+}
+.sugg-chip:hover { border-color: var(--primary); color: var(--primary); background: var(--action-default-bg-hover); }

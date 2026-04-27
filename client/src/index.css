@@ -1,0 +1,604 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ================================================================
+   Databricks DuBois — design tokens
+   ================================================================ */
+
+:root {
+  /* Primitive palette — Blue (primary) */
+  --blue-100: #f0f8ff;
+  --blue-200: #d7edfe;
+  --blue-300: #bae1fc;
+  --blue-400: #8acaff;
+  --blue-500: #4299e0;
+  --blue-600: #2272b4;
+  --blue-700: #0e538b;
+  --blue-800: #04355d;
+
+  /* Neutral (warm grey — light-mode) */
+  --neutral-050: #f7f7f7;
+  --neutral-100: #ebebeb;
+  --neutral-200: #d8d8d8;
+  --neutral-300: #cbcbcb;
+  --neutral-350: #a2a2a2;
+  --neutral-400: #939393;
+  --neutral-500: #6f6f6f;
+  --neutral-600: #525252;
+  --neutral-650: #424242;
+  --neutral-700: #262626;
+  --neutral-800: #161616;
+
+  /* Grey (blue-tinted — dark-mode) */
+  --grey-050: #f6f7f9;
+  --grey-100: #e8ecf0;
+  --grey-200: #d1d9e1;
+  --grey-300: #c0cdd8;
+  --grey-350: #92a4b3;
+  --grey-400: #8396a5;
+  --grey-500: #5f7281;
+  --grey-600: #445461;
+  --grey-650: #37444f;
+  --grey-700: #1f272d;
+  --grey-800: #11171c;
+
+  /* Red */
+  --red-100: #fff5f7; --red-200: #fde2e8; --red-300: #fbd0d8; --red-400: #f792a6;
+  --red-500: #e65b77; --red-600: #c82d4c; --red-700: #9e102c; --red-800: #630316;
+
+  /* Green */
+  --green-100: #f3fcf6; --green-200: #d4f7df; --green-300: #b1ecc5; --green-400: #8ddda8;
+  --green-500: #3ba65e; --green-600: #277c43; --green-700: #115026; --green-800: #093919;
+
+  /* Yellow / Amber */
+  --yellow-100: #fff9eb; --yellow-200: #fceaca; --yellow-300: #f8d4a5; --yellow-400: #f2be88;
+  --yellow-500: #de7921; --yellow-600: #be501e; --yellow-700: #93320b; --yellow-800: #5f1b02;
+
+  /* Brand */
+  --brand-red: #ff3621;
+
+  /* Categorical */
+  --purple-100: #f0eafd; --purple-500: #9b6ae8; --purple-700: #7040c8;
+
+  /* Semantic (light mode) */
+  --background: #ffffff;
+  --foreground: #161616;
+  --card: #ffffff;
+  --card-foreground: #161616;
+  --popover: #ffffff;
+  --popover-foreground: #161616;
+
+  --primary: #2272b4;
+  --primary-foreground: #ffffff;
+  --primary-hover: #0e538b;
+
+  --secondary: #f7f7f7;
+  --secondary-foreground: #161616;
+
+  --muted: #f7f7f7;
+  --muted-foreground: #6f6f6f;
+
+  --accent: #f7f7f7;
+  --accent-foreground: #161616;
+
+  --destructive: #c82d4c;
+  --warning: #be501e;
+  --success: #277c43;
+
+  --border: #ebebeb;
+  --input: #cbcbcb;
+  --ring: #2272b4;
+
+  --code-bg: rgba(82, 82, 82, 0.08);
+
+  /* Interaction tints */
+  --action-default-bg-hover: rgba(34, 114, 180, 0.08);
+  --action-default-bg-press: rgba(34, 114, 180, 0.16);
+
+  /* Radii */
+  --radius: 4px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* Shadows */
+  --shadow-db-xs: 0px 1px 0px 0px rgba(0,0,0,0.05);
+  --shadow-db-sm: 0px 2px 3px -1px rgba(0,0,0,0.05), 0px 1px 0px 0px rgba(0,0,0,0.02);
+  --shadow-db-md: 0px 3px 6px 0px rgba(0,0,0,0.05);
+  --shadow-db-lg: 0px 2px 16px 0px rgba(0,0,0,0.08);
+  --shadow-db-xl: 0px 8px 40px 0px rgba(0,0,0,0.13);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  --font-brand: 'DM Sans', var(--font-sans);
+
+  --text-base-size: 13px;
+  --text-base-lh: 20px;
+
+  --fw-regular: 400;
+  --fw-semibold: 600;
+}
+
+/* Dark mode */
+[data-theme="dark"] {
+  --background: #11171c;
+  --foreground: #e8ecf0;
+  --card: #11171c;
+  --card-foreground: #e8ecf0;
+  --popover: #11171c;
+  --popover-foreground: #e8ecf0;
+
+  --primary: #4299e0;
+  --primary-foreground: #11171c;
+  --primary-hover: #8acaff;
+
+  --secondary: #1f272d;
+  --secondary-foreground: #e8ecf0;
+
+  --muted: #1f272d;
+  --muted-foreground: #92a4b3;
+
+  --accent: #1f272d;
+  --accent-foreground: #e8ecf0;
+
+  --destructive: #e65b77;
+  --warning: #de7921;
+  --success: #3ba65e;
+
+  --border: #1f272d;
+  --input: #37444f;
+  --ring: #8acaff;
+
+  --code-bg: #37444f;
+
+  --action-default-bg-hover: rgba(138, 202, 255, 0.08);
+  --action-default-bg-press: rgba(138, 202, 255, 0.16);
+
+  --shadow-db-xs: 0px 1px 0px 0px rgba(0,0,0,0.45);
+  --shadow-db-sm: 0px 2px 3px -1px rgba(0,0,0,0.45), 0px 1px 0px 0px rgba(0,0,0,0.26);
+  --shadow-db-md: 0px 3px 6px 0px rgba(0,0,0,0.45);
+  --shadow-db-lg: 0px 2px 16px 0px rgba(0,0,0,0.61);
+  --shadow-db-xl: 0px 8px 40px 0px rgba(0,0,0,0.87);
+}
+
+/* ================================================================
+   Base
+   ================================================================ */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-base-size);
+  line-height: var(--text-base-lh);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+button {
+  font-family: inherit;
+}
+
+/* ================================================================
+   Tool call card
+   ================================================================ */
+
+.tool-card {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  overflow: hidden;
+  max-width: 100%;
+  box-shadow: var(--shadow-db-xs);
+}
+
+.tool-card.is-pending {
+  border-color: var(--blue-300);
+}
+
+.tool-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 16px;
+  background: var(--secondary);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+}
+
+.tool-card-head:hover {
+  background: var(--action-default-bg-hover);
+}
+
+.tool-card-head .tool-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--blue-200);
+  color: var(--blue-700);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.tool-card-head .tool-name {
+  font-family: var(--font-mono);
+  color: var(--foreground);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.tool-card-head .tool-status {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.tool-card-head .tool-status.ok {
+  color: var(--success);
+}
+
+.tool-card-head .tool-status.err {
+  color: var(--destructive);
+}
+
+.tool-card-head .tool-status.pending {
+  color: var(--blue-600);
+}
+
+.tool-card-head .chev {
+  color: var(--muted-foreground);
+  transition: transform 120ms;
+  flex-shrink: 0;
+}
+
+.tool-card-head.open .chev {
+  transform: rotate(90deg);
+}
+
+.tool-card-body {
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.tool-card-body .arg-row {
+  display: flex;
+  gap: 6px;
+}
+
+.tool-card-body .arg-key {
+  color: var(--muted-foreground);
+}
+
+.tool-card-body .arg-val {
+  color: var(--foreground);
+}
+
+.tool-card pre {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--code-bg);
+  border-top: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--foreground);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.tool-result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.tool-result-table th,
+.tool-result-table td {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tool-result-table th {
+  background: var(--secondary);
+  font-weight: 600;
+  color: var(--foreground);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tool-result-table td.num {
+  font-family: var(--font-mono);
+  text-align: right;
+  color: var(--foreground);
+}
+
+/* ================================================================
+   Loading dots
+   ================================================================ */
+
+.dots span {
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--blue-600);
+  margin-right: 3px;
+  animation: dotpulse 1s infinite ease-in-out;
+}
+
+.dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes dotpulse {
+  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1); }
+}
+
+/* ================================================================
+   Streaming caret
+   ================================================================ */
+
+.streaming-caret::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 14px;
+  background: var(--primary);
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  animation: blinkc 1s infinite steps(2, start);
+}
+
+@keyframes blinkc {
+  to { visibility: hidden; }
+}
+
+/* ================================================================
+   Markdown-ish bits
+   ================================================================ */
+
+.cm-line {
+  min-height: 20px;
+}
+
+.cm-bullet {
+  display: flex;
+  gap: 8px;
+  padding-left: 4px;
+}
+
+.cm-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  margin-top: 10px;
+  flex: 0 0 4px;
+}
+
+/* ================================================================
+   Composer
+   ================================================================ */
+
+.composer-wrap {
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-db-md);
+  padding: 12px 14px 10px;
+}
+
+.composer-wrap:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(34,114,180,0.12), var(--shadow-db-md);
+}
+
+.composer-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  resize: none;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--foreground);
+  background: transparent;
+  min-height: 24px;
+}
+
+.composer-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.composer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.composer-chip:hover {
+  background: var(--action-default-bg-hover);
+  color: var(--foreground);
+}
+
+.composer-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+  border: none;
+  background: var(--primary);
+  color: white;
+  cursor: pointer;
+}
+
+.composer-send:hover {
+  background: var(--primary-hover);
+}
+
+.composer-send:disabled {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  cursor: not-allowed;
+}
+
+/* ================================================================
+   Avatars
+   ================================================================ */
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.avatar-user {
+  background: var(--purple-500);
+  color: white;
+}
+
+.avatar-ai {
+  background: var(--background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  position: relative;
+  overflow: hidden;
+}
+
+.avatar-ai::before {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4299e0 20.5%, #ca42e0 46.91%, #ff5f46 79.5%);
+  opacity: 0.9;
+}
+
+.avatar-ai svg {
+  position: relative;
+  z-index: 1;
+  color: white;
+}
+
+/* ================================================================
+   Slim scrollbars
+   ================================================================ */
+
+.slim-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.slim-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.slim-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+.slim-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ================================================================
+   Suggestion chips
+   ================================================================ */
+
+.sugg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  font-size: 13px;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: all 120ms;
+}
+
+.sugg-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--action-default-bg-hover);
+}
+
+/* ================================================================
+   Scope chip (header)
+   ================================================================ */
+
+.scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--blue-100);
+  border: 1px solid var(--blue-200);
+  color: var(--blue-700);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--font-mono);
+  cursor: pointer;
+}

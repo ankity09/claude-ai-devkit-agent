@@ -10,6 +10,7 @@ USER AUTH FLOW:
 import json
 import logging
 import os
+import sys
 import time
 import uuid
 
@@ -34,9 +35,11 @@ from fastapi.responses import JSONResponse, StreamingResponse  # noqa: E402
 from starlette.middleware.base import BaseHTTPMiddleware  # noqa: E402
 import httpx  # noqa: E402
 
-from .agent import run_agent  # noqa: E402
+from .agent import run_agent, stream_agent  # noqa: E402
+from . import threads as thread_store  # noqa: E402
+from . import documents as doc_store  # noqa: E402
 
-FRONTEND_URL = "http://localhost:3000"
+# Frontend is served as static files from client/build/ (no separate process)
 
 # In-memory token cache: user_id -> (token, timestamp)
 # Token from x-forwarded-access-token is cached here when browser requests
@@ -232,17 +235,248 @@ async def invocations(request: Request):
     last_msg = messages[-1]["content"]
     history = messages[:-1]
 
-    result = await run_agent(last_msg, history, user_token)
-    text = result.get("content", "No response generated.")
-
     if body.get("stream"):
+        # TRUE STREAMING: yield SSE events as Claude generates tokens
         return StreamingResponse(
-            _stream_sse(text),
+            stream_agent(last_msg, history, user_token),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive",
                      "X-Accel-Buffering": "no"},
         )
+
+    # Non-streaming fallback
+    result = await run_agent(last_msg, history, user_token)
+    text = result.get("content", "No response generated.")
     return JSONResponse(_responses_result(text))
+
+
+# --- Thread API ---
+
+@app.get("/api/threads")
+async def list_threads(request: Request):
+    """List all threads for the current user."""
+    user_id = request.headers.get("x-forwarded-email", "anonymous")
+    threads = await thread_store.list_threads(user_id)
+    return {"threads": threads}
+
+
+@app.post("/api/threads")
+async def create_thread(request: Request):
+    """Create a new thread."""
+    user_id = request.headers.get("x-forwarded-email", "anonymous")
+    body = await request.json()
+    title = body.get("title", "New chat")
+    thread = await thread_store.create_thread(user_id, title)
+    return thread
+
+
+@app.get("/api/threads/{thread_id}/messages")
+async def get_thread_messages(thread_id: str):
+    """Get all messages in a thread."""
+    messages = await thread_store.get_messages(thread_id)
+    return {"messages": messages}
+
+
+@app.post("/api/threads/{thread_id}/messages")
+async def save_thread_message(thread_id: str, request: Request):
+    """Save a message to a thread."""
+    body = await request.json()
+    await thread_store.save_message(thread_id, body["role"], body["content"])
+    return {"ok": True}
+
+
+@app.patch("/api/threads/{thread_id}")
+async def update_thread(thread_id: str, request: Request):
+    """Update thread title."""
+    body = await request.json()
+    if "title" in body:
+        await thread_store.update_thread_title(thread_id, body["title"])
+    return {"ok": True}
+
+
+@app.get("/api/user")
+async def get_user(request: Request):
+    email = request.headers.get("x-forwarded-email", "anonymous")
+    username = email.split("@")[0] if "@" in email else email
+    return {
+        "email": email,
+        "username": username,
+        "catalog": "ankit_yadav",  # TODO: make configurable
+        "warehouse": os.environ.get("LLM_ENDPOINT", "claude-sonnet-4-6"),
+    }
+
+
+def _get_user_token_from_cache(request: Request) -> str:
+    """Resolve user token for GET requests (no body)."""
+    token = request.headers.get("x-forwarded-access-token", "")
+    if token:
+        return token
+    latest = _get_cached_token("__latest__")
+    if latest:
+        return latest
+    # SP fallback
+    try:
+        from databricks.sdk import WorkspaceClient
+        w = WorkspaceClient()
+        return w.config.token
+    except Exception:
+        pass
+    return os.environ.get("DATABRICKS_TOKEN", "")
+
+
+@app.get("/api/catalog")
+async def list_catalogs_api(request: Request):
+    """List catalogs using user's token for UC enforcement."""
+    import asyncio as _asyncio
+    user_token = _get_user_token_from_cache(request)
+
+    _packages_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages")
+    if _packages_dir not in sys.path:
+        sys.path.insert(0, _packages_dir)
+    from databricks_tools_core.auth import set_databricks_auth, clear_databricks_auth
+    from databricks_tools_core.sql import execute_sql as _core_execute_sql
+
+    host = os.environ.get("DATABRICKS_HOST", "")
+    set_databricks_auth(host=host, token=user_token, force_token=True)
+    try:
+        rows = await _asyncio.to_thread(_core_execute_sql, sql_query="SHOW CATALOGS")
+        return {"catalogs": [r.get("catalog", r.get("catalog_name", "")) for r in rows]}
+    except Exception as e:
+        return {"catalogs": [], "error": str(e)}
+    finally:
+        clear_databricks_auth()
+
+
+@app.get("/api/catalog/{catalog_name}/schemas")
+async def list_schemas_api(catalog_name: str, request: Request):
+    """List schemas in a catalog."""
+    import asyncio as _asyncio
+    user_token = _get_user_token_from_cache(request)
+
+    _packages_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages")
+    if _packages_dir not in sys.path:
+        sys.path.insert(0, _packages_dir)
+    from databricks_tools_core.auth import set_databricks_auth, clear_databricks_auth
+    from databricks_tools_core.sql import execute_sql as _core_execute_sql
+
+    host = os.environ.get("DATABRICKS_HOST", "")
+    set_databricks_auth(host=host, token=user_token, force_token=True)
+    try:
+        rows = await _asyncio.to_thread(
+            _core_execute_sql, sql_query=f"SHOW SCHEMAS IN `{catalog_name}`"
+        )
+        return {
+            "schemas": [
+                r.get("databaseName", r.get("schema_name", r.get("namespace", "")))
+                for r in rows
+            ]
+        }
+    except Exception as e:
+        return {"schemas": [], "error": str(e)}
+    finally:
+        clear_databricks_auth()
+
+
+@app.get("/api/catalog/{catalog_name}/{schema_name}/tables")
+async def list_tables_api(catalog_name: str, schema_name: str, request: Request):
+    """List tables in a schema."""
+    import asyncio as _asyncio
+    user_token = _get_user_token_from_cache(request)
+
+    _packages_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages")
+    if _packages_dir not in sys.path:
+        sys.path.insert(0, _packages_dir)
+    from databricks_tools_core.auth import set_databricks_auth, clear_databricks_auth
+    from databricks_tools_core.sql import execute_sql as _core_execute_sql
+
+    host = os.environ.get("DATABRICKS_HOST", "")
+    set_databricks_auth(host=host, token=user_token, force_token=True)
+    try:
+        rows = await _asyncio.to_thread(
+            _core_execute_sql,
+            sql_query=f"SHOW TABLES IN `{catalog_name}`.`{schema_name}`",
+        )
+        return {
+            "tables": [
+                r.get("tableName", r.get("table_name", ""))
+                for r in rows
+            ]
+        }
+    except Exception as e:
+        return {"tables": [], "error": str(e)}
+    finally:
+        clear_databricks_auth()
+
+
+@app.get("/api/catalog/{catalog_name}/{schema_name}/{table_name}/columns")
+async def get_table_columns_api(catalog_name: str, schema_name: str, table_name: str, request: Request):
+    """Describe a table's columns."""
+    import asyncio as _asyncio
+    user_token = _get_user_token_from_cache(request)
+
+    _packages_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages")
+    if _packages_dir not in sys.path:
+        sys.path.insert(0, _packages_dir)
+    from databricks_tools_core.auth import set_databricks_auth, clear_databricks_auth
+    from databricks_tools_core.sql import execute_sql as _core_execute_sql
+
+    host = os.environ.get("DATABRICKS_HOST", "")
+    set_databricks_auth(host=host, token=user_token, force_token=True)
+    try:
+        rows = await _asyncio.to_thread(
+            _core_execute_sql,
+            sql_query=f"DESCRIBE TABLE `{catalog_name}`.`{schema_name}`.`{table_name}`",
+        )
+        columns = []
+        for r in rows:
+            col_name = r.get("col_name", r.get("column_name", ""))
+            data_type = r.get("data_type", r.get("type", ""))
+            # DESCRIBE TABLE returns partition/metadata rows with empty col_name or starting with #
+            if col_name and not col_name.startswith("#"):
+                columns.append({"name": col_name, "type": data_type})
+        return {"columns": columns}
+    except Exception as e:
+        return {"columns": [], "error": str(e)}
+    finally:
+        clear_databricks_auth()
+
+
+# --- Document API ---
+
+
+@app.post("/api/documents/upload")
+async def upload_document(request: Request):
+    """Upload and process a PDF document."""
+    form = await request.form()
+    file = form.get("file")
+    if not file:
+        return JSONResponse({"error": "No file provided"}, status_code=400)
+
+    content = await file.read()
+    filename = file.filename or "document.pdf"
+    user_id = request.headers.get("x-forwarded-email", "anonymous")
+    user_token = _get_user_token_from_cache(request)
+
+    result = await doc_store.upload_and_process(content, filename, user_id, user_token)
+    return result
+
+
+@app.get("/api/documents")
+async def list_documents(request: Request):
+    """List all documents for the current user."""
+    user_id = request.headers.get("x-forwarded-email", "anonymous")
+    user_token = _get_user_token_from_cache(request)
+    docs = await doc_store.list_documents(user_id, user_token)
+    return {"documents": docs}
+
+
+@app.delete("/api/documents/{doc_id}")
+async def delete_document(doc_id: str, request: Request):
+    """Delete a document and its chunks."""
+    user_id = request.headers.get("x-forwarded-email", "anonymous")
+    user_token = _get_user_token_from_cache(request)
+    await doc_store.delete_document(doc_id, user_id, user_token)
+    return {"ok": True}
 
 
 @app.get("/health")
@@ -255,27 +489,38 @@ async def health():
     }
 
 
-# --- Reverse proxy to frontend ---
+# --- Static file serving for the custom DuBois frontend ---
 
-@app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
-async def proxy_to_frontend(request: Request, path: str):
-    url = f"{FRONTEND_URL}/{path}"
-    headers = dict(request.headers)
-    headers.pop("host", None)
+import pathlib  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
 
-    async with httpx.AsyncClient(timeout=300) as client:
-        try:
-            resp = await client.request(
-                method=request.method, url=url, headers=headers,
-                content=await request.body(), params=request.query_params,
-                follow_redirects=False,
-            )
-            excluded = {"transfer-encoding", "content-encoding", "content-length"}
-            return StreamingResponse(
-                content=iter([resp.content]),
-                status_code=resp.status_code,
-                headers={k: v for k, v in resp.headers.items() if k.lower() not in excluded},
-                media_type=resp.headers.get("content-type"),
-            )
-        except httpx.ConnectError:
-            return JSONResponse({"error": "Frontend not ready."}, status_code=503)
+# Find the client build directory
+_build_candidates = [
+    pathlib.Path(__file__).parent.parent / "client" / "build",
+    pathlib.Path("/app/python/source_code/client/build"),
+]
+_static_dir = None
+for p in _build_candidates:
+    if p.is_dir() and (p / "index.html").exists():
+        _static_dir = p
+        break
+
+if _static_dir:
+    logger.info(f"Serving frontend from {_static_dir}")
+    # Serve assets with cache
+    app.mount("/assets", StaticFiles(directory=str(_static_dir / "assets")), name="assets")
+
+    # SPA fallback — serve index.html for all non-API routes
+    @app.get("/{path:path}")
+    async def serve_spa(request: Request, path: str):
+        file_path = _static_dir / path
+        if file_path.is_file():
+            return FileResponse(str(file_path))
+        return FileResponse(str(_static_dir / "index.html"))
+else:
+    logger.warning("No client build found — frontend will not be served")
+
+    @app.get("/")
+    async def no_frontend():
+        return {"message": "Claude + AI Dev Kit Agent", "note": "No frontend build found. Run 'cd client && npm run build'."}

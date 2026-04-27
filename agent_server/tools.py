@@ -1160,6 +1160,34 @@ def create_tools(user_token: str) -> list:
             clear_databricks_auth()
 
     # ========================================================================
+    # 17. DOCUMENT SEARCH TOOL
+    # ========================================================================
+
+    @tool
+    async def search_documents(query: str) -> str:
+        """Search the user's uploaded documents (PDFs) for relevant content.
+        Use this when the user asks about their uploaded documents, references a file
+        they've shared, or when you need context from their PDF library."""
+        from . import documents as doc_store
+        # Extract user_id from the token (JWT sub claim)
+        import base64, json as _json
+        try:
+            payload = user_token.split(".")[1] + "=" * 4
+            claims = _json.loads(base64.b64decode(payload))
+            uid = claims.get("sub", "anonymous")
+        except Exception:
+            uid = "anonymous"
+        results = await doc_store.search_documents_by_query(
+            query=query, user_id=uid, user_token=user_token
+        )
+        if not results:
+            return "No relevant documents found. The user may not have uploaded any PDFs yet."
+        output = []
+        for r in results:
+            output.append(f"**{r.get('filename', 'unknown')}** (chunk {r.get('chunk_index', '?')}):\n{r.get('text', '')[:800]}")
+        return "\n\n---\n\n".join(output)
+
+    # ========================================================================
     # Return all tools
     # ========================================================================
 
@@ -1194,4 +1222,6 @@ def create_tools(user_token: str) -> list:
         list_compute,
         # Identity (1)
         get_current_user,
+        # Documents (1)
+        search_documents,
     ]
