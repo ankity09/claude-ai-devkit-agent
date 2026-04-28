@@ -18,6 +18,8 @@ from langchain_core.tools import tool
 
 logger = logging.getLogger(__name__)
 
+_auth_lock = asyncio.Lock()
+
 # ---------------------------------------------------------------------------
 # Add packages directory to Python path
 # ---------------------------------------------------------------------------
@@ -216,35 +218,39 @@ async def _with_auth(func, user_token: str, **kwargs) -> str:
     """Run a sync AI Dev Kit function with the user's auth context.
 
     Sets per-user auth before, clears after. Serializes result to string.
+    Uses asyncio.Lock to prevent concurrent auth state corruption.
     """
-    set_databricks_auth(host=WORKSPACE_HOST, token=user_token, force_token=True)
-    try:
-        result = await asyncio.to_thread(func, **kwargs)
-        if isinstance(result, str):
-            return result
-        if isinstance(result, list) and result and isinstance(result[0], dict):
-            return _format_markdown(result)
-        return json.dumps(result, indent=2, default=str)
-    except Exception as e:
-        logger.error(f"Tool error in {func.__name__ if hasattr(func, '__name__') else func}: {e}")
-        return f"Error: {e}"
-    finally:
-        clear_databricks_auth()
+    async with _auth_lock:
+        set_databricks_auth(host=WORKSPACE_HOST, token=user_token, force_token=True)
+        try:
+            result = await asyncio.to_thread(func, **kwargs)
+            if isinstance(result, str):
+                return result
+            if isinstance(result, list) and result and isinstance(result[0], dict):
+                return _format_markdown(result)
+            return json.dumps(result, indent=2, default=str)
+        except Exception as e:
+            logger.error(f"Tool error in {func.__name__ if hasattr(func, '__name__') else func}: {e}")
+            return f"Error: {e}"
+        finally:
+            clear_databricks_auth()
 
 
 async def _with_auth_raw(func, user_token: str, **kwargs) -> Any:
     """Run a sync AI Dev Kit function with the user's auth context.
 
     Returns the raw Python object (dict/list) instead of serializing to string.
+    Uses asyncio.Lock to prevent concurrent auth state corruption.
     """
-    set_databricks_auth(host=WORKSPACE_HOST, token=user_token, force_token=True)
-    try:
-        return await asyncio.to_thread(func, **kwargs)
-    except Exception as e:
-        logger.error(f"Tool error in {func.__name__ if hasattr(func, '__name__') else func}: {e}")
-        return {"error": str(e)}
-    finally:
-        clear_databricks_auth()
+    async with _auth_lock:
+        set_databricks_auth(host=WORKSPACE_HOST, token=user_token, force_token=True)
+        try:
+            return await asyncio.to_thread(func, **kwargs)
+        except Exception as e:
+            logger.error(f"Tool error in {func.__name__ if hasattr(func, '__name__') else func}: {e}")
+            return {"error": str(e)}
+        finally:
+            clear_databricks_auth()
 
 
 # ============================================================================
@@ -1201,25 +1207,6 @@ def create_tools(user_token: str) -> list:
         # UC Governance (2)
         manage_uc_grants,
         manage_uc_tags,
-        # Volume Files (1 multi-action)
-        manage_volume_files,
-        # Dashboards (1 multi-action)
-        manage_dashboard,
-        # Code Execution (1)
-        execute_code,
-        # Model Serving (1 multi-action)
-        manage_serving_endpoint,
-        # Jobs (2 multi-action)
-        manage_jobs,
-        manage_job_runs,
-        # Pipelines (2 multi-action)
-        manage_pipeline,
-        manage_pipeline_run,
-        # Genie (2)
-        manage_genie,
-        ask_genie,
-        # Infrastructure (1)
-        list_compute,
         # Identity (1)
         get_current_user,
         # Documents (1)

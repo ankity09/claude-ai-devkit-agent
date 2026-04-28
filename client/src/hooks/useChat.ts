@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import type { Message } from '../types';
 
 /* ─── Update last message helper ─── */
@@ -118,6 +118,8 @@ export function useChat() {
   const [streaming, setStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const conversationIdRef = useRef('conv-' + Date.now());
+  const messagesRef = useRef(messages);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   const send = useCallback(
     async (text: string, userEmail?: string) => {
@@ -134,14 +136,14 @@ export function useChat() {
       await streamFromBackend(
         text,
         conversationIdRef.current,
-        [...messages, userMsg],
+        [...messagesRef.current, userMsg],
         setMessages,
         setStreaming,
         controller,
         userEmail || 'anonymous',
       );
     },
-    [messages],
+    [],
   );
 
   const stop = useCallback(() => {

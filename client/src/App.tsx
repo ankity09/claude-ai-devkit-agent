@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useChat } from './hooks/useChat';
 import { Sidebar } from './components/Sidebar';
 import { MainPanel } from './components/MainPanel';
@@ -23,6 +23,7 @@ export default function App() {
     warehouse: 'claude-sonnet-4-6',
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const justStreamedRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light');
@@ -107,6 +108,7 @@ export default function App() {
       }
 
       // Send to agent
+      justStreamedRef.current = true;
       send(text, user.email);
     },
     [activeThreadId, send, user.email],
@@ -114,7 +116,8 @@ export default function App() {
 
   // Save assistant response after streaming completes
   useEffect(() => {
-    if (!streaming && activeThreadId && messages.length > 0) {
+    if (!streaming && justStreamedRef.current && activeThreadId && messages.length > 0) {
+      justStreamedRef.current = false;
       const last = messages[messages.length - 1];
       if (last.role === 'assistant' && last.parts.length > 0) {
         const text = last.parts

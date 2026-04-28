@@ -3,24 +3,14 @@ import { AttachButton } from './AttachButton';
 
 /* ─── Static tool list ─── */
 const TOOLS = [
-  { name: 'execute_sql', description: 'Run a SQL query' },
-  { name: 'execute_sql_multi', description: 'Run multiple SQL statements' },
-  { name: 'get_table_stats_and_schema', description: 'Get table schemas and row counts' },
-  { name: 'manage_uc_objects', description: 'Manage catalogs, schemas, tables, volumes' },
-  { name: 'manage_uc_grants', description: 'Manage UC permissions' },
-  { name: 'manage_uc_tags', description: 'Manage tags and classifications' },
-  { name: 'manage_volume_files', description: 'Manage volume files' },
-  { name: 'manage_dashboard', description: 'Create/manage AI/BI dashboards' },
-  { name: 'execute_code', description: 'Run code on serverless compute' },
-  { name: 'manage_serving_endpoint', description: 'Query model serving endpoints' },
-  { name: 'manage_jobs', description: 'Manage Databricks jobs' },
-  { name: 'manage_job_runs', description: 'Manage job runs' },
-  { name: 'manage_pipeline', description: 'Manage DLT pipelines' },
-  { name: 'manage_pipeline_run', description: 'Manage pipeline runs' },
-  { name: 'manage_genie', description: 'Manage Genie Spaces' },
-  { name: 'ask_genie', description: 'Query a Genie Space' },
-  { name: 'list_compute', description: 'List compute resources' },
-  { name: 'get_current_user', description: 'Get current user info' },
+  { name: 'execute_sql', description: 'Run a SQL query (SELECT, SHOW, DESCRIBE, etc.)' },
+  { name: 'execute_sql_multi', description: 'Run multiple SQL statements in parallel' },
+  { name: 'get_table_stats_and_schema', description: 'Get table schemas, column types, and row counts' },
+  { name: 'manage_uc_objects', description: 'Browse and manage catalogs, schemas, tables' },
+  { name: 'manage_uc_grants', description: 'View and manage UC permissions' },
+  { name: 'manage_uc_tags', description: 'Tag and classify data assets' },
+  { name: 'get_current_user', description: 'Get current authenticated user info' },
+  { name: 'search_documents', description: 'Search uploaded PDFs for relevant content' },
 ];
 
 interface ComposerProps {
@@ -51,6 +41,13 @@ export function Composer({
     setUploadNotice(filename);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setUploadNotice(null), 3000);
+  }, []);
+
+  // Clear noticeTimer on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    };
   }, []);
 
   useEffect(() => {

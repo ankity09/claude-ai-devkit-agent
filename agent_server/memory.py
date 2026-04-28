@@ -10,7 +10,7 @@ import json
 import logging
 import math
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from databricks_langchain import ChatDatabricks, DatabricksEmbeddings
@@ -266,12 +266,15 @@ async def retrieve_memories_hybrid(
 
         candidates = [dict(r) for r in rows]
 
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     scored = []
     for mem in candidates:
+        created_at = mem.get("created_at")
+        if created_at and hasattr(created_at, 'tzinfo') and created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
         days_old = (
-            (now - mem["created_at"].replace(tzinfo=None)).days
-            if mem["created_at"]
+            (now - created_at).days
+            if created_at
             else 0
         )
         recency = math.exp(-days_old / 30)

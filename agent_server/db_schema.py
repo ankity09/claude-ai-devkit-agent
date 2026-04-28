@@ -5,6 +5,7 @@ Uses AsyncLakebasePool from databricks_ai_bridge for async Postgres connections.
 Tables: users, conversations, conversation_events, knowledge_memories.
 """
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -25,12 +26,18 @@ LAKEBASE_ENDPOINT = os.getenv("LAKEBASE_AUTOSCALING_ENDPOINT") or None
 
 _schema_initialized = False
 _pool: Optional[AsyncLakebasePool] = None
+_pool_lock = asyncio.Lock()
 
 
 async def _get_pool() -> AsyncLakebasePool:
     """Get or create the shared async Lakebase connection pool."""
     global _pool
-    if _pool is None:
+    if _pool is not None:
+        return _pool
+
+    async with _pool_lock:
+        if _pool is not None:  # double-check after acquiring lock
+            return _pool
         _pool = AsyncLakebasePool(
             instance_name=LAKEBASE_INSTANCE_NAME,
             autoscaling_endpoint=LAKEBASE_ENDPOINT,
@@ -38,7 +45,7 @@ async def _get_pool() -> AsyncLakebasePool:
             branch=LAKEBASE_BRANCH if not LAKEBASE_ENDPOINT else None,
         )
         await _pool.open()
-    return _pool
+        return _pool
 
 
 @asynccontextmanager
@@ -127,6 +134,7 @@ async def ensure_schema():
             "CREATE INDEX IF NOT EXISTS idx_knowledge_embedding_hnsw ON knowledge_memories USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)",
         ]
 
+        critical_ok = True
         for sql in ddl_statements:
             try:
                 await conn.execute(sql)
@@ -134,11 +142,18 @@ async def ensure_schema():
                 if "permission denied" in str(e).lower() or "must be owner" in str(e).lower():
                     logger.debug(f"DDL skipped (expected for SP): {e}")
                     await conn.rollback()
+                elif 'knowledge_memories' in sql or 'vector' in str(sql).lower():
+                    critical_ok = False
+                    logger.error(f"Critical DDL failed: {e}")
+                    await conn.rollback()
                 else:
                     raise
 
-    _schema_initialized = True
-    logger.info("Claude agent custom schema initialized")
+    _schema_initialized = critical_ok
+    if critical_ok:
+        logger.info("Claude agent custom schema initialized")
+    else:
+        logger.error("Schema initialization incomplete — critical DDL failed")
 
 
 async def get_or_create_user(external_id: str) -> Dict[str, Any]:

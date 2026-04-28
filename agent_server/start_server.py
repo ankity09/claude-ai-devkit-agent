@@ -106,9 +106,7 @@ class UserTokenMiddleware(BaseHTTPMiddleware):
             jwt_info = _decode_jwt_scopes(token)
             logger.info(f"USER TOKEN JWT: {jwt_info}")
 
-            # Cache by EVERY possible identifier
-            _cache_token("__latest__", token)  # Always findable
-
+            # Cache by user identifiers only — no __latest__ to prevent token leakage
             email = request.headers.get("x-forwarded-email", "")
             if email:
                 _cache_token(email, token)
@@ -131,9 +129,8 @@ def _resolve_user_token(body: dict, request: Request) -> str:
     Resolve the user's Databricks token.
 
     1. Direct x-forwarded-access-token header
-    2. Cached by context.user_id (email match)
-    3. Cached __latest__ (always set on any browser request)
-    4. SP fallback (logs warning)
+    2. Cached by context.user_id (email match only — no __latest__)
+    3. SP fallback (last resort for dev/testing)
     """
     # 1. Direct header
     token = request.headers.get("x-forwarded-access-token", "")
@@ -141,7 +138,7 @@ def _resolve_user_token(body: dict, request: Request) -> str:
         logger.info("Using user token from x-forwarded-access-token header")
         return token
 
-    # 2. Cache by user_id
+    # 2. Cache by user_id (email match only — no __latest__)
     context = body.get("context", {})
     user_id = context.get("user_id", "")
     if user_id:
@@ -150,17 +147,11 @@ def _resolve_user_token(body: dict, request: Request) -> str:
             logger.info(f"Using cached user token for '{user_id}'")
             return cached
 
-    # 3. Latest cached token
-    latest = _get_cached_token("__latest__")
-    if latest:
-        logger.info("Using __latest__ cached user token")
-        return latest
-
-    # 4. SP fallback
+    # 3. SP fallback (last resort for dev/testing)
     logger.warning(
         f"NO USER TOKEN FOUND. Cache has {len(_token_cache)} entries, "
-        f"keys={list(_token_cache.keys())}, context.user_id='{user_id}'. "
-        f"Falling back to SP token."
+        f"context.user_id='{user_id}'. "
+        f"Falling back to SP token — per-user UC NOT enforced."
     )
     try:
         from databricks.sdk import WorkspaceClient
@@ -271,26 +262,29 @@ async def create_thread(request: Request):
 
 
 @app.get("/api/threads/{thread_id}/messages")
-async def get_thread_messages(thread_id: str):
+async def get_thread_messages(thread_id: str, request: Request):
     """Get all messages in a thread."""
-    messages = await thread_store.get_messages(thread_id)
+    user_id = request.headers.get("x-forwarded-email", "anonymous")
+    messages = await thread_store.get_messages(thread_id, user_id)
     return {"messages": messages}
 
 
 @app.post("/api/threads/{thread_id}/messages")
 async def save_thread_message(thread_id: str, request: Request):
     """Save a message to a thread."""
+    user_id = request.headers.get("x-forwarded-email", "anonymous")
     body = await request.json()
-    await thread_store.save_message(thread_id, body["role"], body["content"])
+    await thread_store.save_message(thread_id, body["role"], body["content"], user_id)
     return {"ok": True}
 
 
 @app.patch("/api/threads/{thread_id}")
 async def update_thread(thread_id: str, request: Request):
     """Update thread title."""
+    user_id = request.headers.get("x-forwarded-email", "anonymous")
     body = await request.json()
     if "title" in body:
-        await thread_store.update_thread_title(thread_id, body["title"])
+        await thread_store.update_thread_title(thread_id, body["title"], user_id)
     return {"ok": True}
 
 
@@ -311,24 +305,44 @@ def _get_user_token_from_cache(request: Request) -> str:
     token = request.headers.get("x-forwarded-access-token", "")
     if token:
         return token
-    latest = _get_cached_token("__latest__")
-    if latest:
-        return latest
+    # Try to find by email
+    email = request.headers.get("x-forwarded-email", "")
+    if email:
+        cached = _get_cached_token(email)
+        if cached:
+            return cached
     # SP fallback
     try:
         from databricks.sdk import WorkspaceClient
         w = WorkspaceClient()
+        logger.warning("Using SP token — per-user UC NOT enforced")
         return w.config.token
     except Exception:
         pass
     return os.environ.get("DATABRICKS_TOKEN", "")
 
 
-@app.get("/api/catalog")
-async def list_catalogs_api(request: Request):
-    """List catalogs using user's token for UC enforcement."""
-    import asyncio as _asyncio
-    user_token = _get_user_token_from_cache(request)
+# --- Catalog API (with caching) ---
+
+import asyncio as _asyncio  # noqa: E402
+import re as _re  # noqa: E402
+
+_NAME_RE = _re.compile(r'^[a-zA-Z0-9_]{1,255}$')
+
+
+def _validate_name(name: str) -> bool:
+    return bool(_NAME_RE.match(name))
+
+_catalog_cache: dict[str, tuple[dict, float]] = {}
+CATALOG_CACHE_TTL = 300  # 5 minutes
+
+
+async def _cached_catalog_query(cache_key: str, sql: str, user_token: str) -> dict:
+    """Run a catalog query with 5-min cache."""
+    if cache_key in _catalog_cache:
+        result, ts = _catalog_cache[cache_key]
+        if time.time() - ts < CATALOG_CACHE_TTL:
+            return result
 
     _packages_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages")
     if _packages_dir not in sys.path:
@@ -339,78 +353,64 @@ async def list_catalogs_api(request: Request):
     host = os.environ.get("DATABRICKS_HOST", "")
     set_databricks_auth(host=host, token=user_token, force_token=True)
     try:
-        rows = await _asyncio.to_thread(_core_execute_sql, sql_query="SHOW CATALOGS")
-        return {"catalogs": [r.get("catalog", r.get("catalog_name", "")) for r in rows]}
+        rows = await _asyncio.to_thread(_core_execute_sql, sql_query=sql)
+        result = {"rows": rows}
+        _catalog_cache[cache_key] = (result, time.time())
+        return result
     except Exception as e:
-        return {"catalogs": [], "error": str(e)}
+        return {"rows": [], "error": str(e)}
     finally:
         clear_databricks_auth()
+
+
+@app.get("/api/catalog")
+async def list_catalogs_api(request: Request):
+    user_token = _get_user_token_from_cache(request)
+    data = await _cached_catalog_query("catalogs", "SHOW CATALOGS", user_token)
+    if "error" in data:
+        return {"catalogs": [], "error": data["error"]}
+    return {"catalogs": [r.get("catalog", r.get("catalog_name", "")) for r in data["rows"]]}
 
 
 @app.get("/api/catalog/{catalog_name}/schemas")
 async def list_schemas_api(catalog_name: str, request: Request):
-    """List schemas in a catalog."""
-    import asyncio as _asyncio
+    if not _validate_name(catalog_name):
+        return JSONResponse({"error": "Invalid catalog name"}, status_code=400)
     user_token = _get_user_token_from_cache(request)
-
-    _packages_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages")
-    if _packages_dir not in sys.path:
-        sys.path.insert(0, _packages_dir)
-    from databricks_tools_core.auth import set_databricks_auth, clear_databricks_auth
-    from databricks_tools_core.sql import execute_sql as _core_execute_sql
-
-    host = os.environ.get("DATABRICKS_HOST", "")
-    set_databricks_auth(host=host, token=user_token, force_token=True)
-    try:
-        rows = await _asyncio.to_thread(
-            _core_execute_sql, sql_query=f"SHOW SCHEMAS IN `{catalog_name}`"
-        )
-        return {
-            "schemas": [
-                r.get("databaseName", r.get("schema_name", r.get("namespace", "")))
-                for r in rows
-            ]
-        }
-    except Exception as e:
-        return {"schemas": [], "error": str(e)}
-    finally:
-        clear_databricks_auth()
+    data = await _cached_catalog_query(
+        f"schemas:{catalog_name}", f"SHOW SCHEMAS IN `{catalog_name}`", user_token
+    )
+    if "error" in data:
+        return {"schemas": [], "error": data["error"]}
+    return {"schemas": [r.get("databaseName", r.get("schema_name", r.get("namespace", ""))) for r in data["rows"]]}
 
 
 @app.get("/api/catalog/{catalog_name}/{schema_name}/tables")
 async def list_tables_api(catalog_name: str, schema_name: str, request: Request):
-    """List tables in a schema."""
-    import asyncio as _asyncio
+    if not _validate_name(catalog_name):
+        return JSONResponse({"error": "Invalid catalog name"}, status_code=400)
+    if not _validate_name(schema_name):
+        return JSONResponse({"error": "Invalid schema name"}, status_code=400)
     user_token = _get_user_token_from_cache(request)
-
-    _packages_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages")
-    if _packages_dir not in sys.path:
-        sys.path.insert(0, _packages_dir)
-    from databricks_tools_core.auth import set_databricks_auth, clear_databricks_auth
-    from databricks_tools_core.sql import execute_sql as _core_execute_sql
-
-    host = os.environ.get("DATABRICKS_HOST", "")
-    set_databricks_auth(host=host, token=user_token, force_token=True)
-    try:
-        rows = await _asyncio.to_thread(
-            _core_execute_sql,
-            sql_query=f"SHOW TABLES IN `{catalog_name}`.`{schema_name}`",
-        )
-        return {
-            "tables": [
-                r.get("tableName", r.get("table_name", ""))
-                for r in rows
-            ]
-        }
-    except Exception as e:
-        return {"tables": [], "error": str(e)}
-    finally:
-        clear_databricks_auth()
+    data = await _cached_catalog_query(
+        f"tables:{catalog_name}.{schema_name}",
+        f"SHOW TABLES IN `{catalog_name}`.`{schema_name}`",
+        user_token,
+    )
+    if "error" in data:
+        return {"tables": [], "error": data["error"]}
+    return {"tables": [r.get("tableName", r.get("table_name", "")) for r in data["rows"]]}
 
 
 @app.get("/api/catalog/{catalog_name}/{schema_name}/{table_name}/columns")
 async def get_table_columns_api(catalog_name: str, schema_name: str, table_name: str, request: Request):
     """Describe a table's columns."""
+    if not _validate_name(catalog_name):
+        return JSONResponse({"error": "Invalid catalog name"}, status_code=400)
+    if not _validate_name(schema_name):
+        return JSONResponse({"error": "Invalid schema name"}, status_code=400)
+    if not _validate_name(table_name):
+        return JSONResponse({"error": "Invalid table name"}, status_code=400)
     import asyncio as _asyncio
     user_token = _get_user_token_from_cache(request)
 

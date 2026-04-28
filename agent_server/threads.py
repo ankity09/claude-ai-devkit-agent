@@ -6,6 +6,7 @@ mechanism as the reference app (mfg-epl-lakebase-ai-memory).
 Handles OAuth token generation and refresh automatically.
 """
 
+import asyncio
 import logging
 import os
 import uuid
@@ -25,6 +26,7 @@ LAKEBASE_INSTANCE_NAME = os.getenv("LAKEBASE_INSTANCE_NAME") or None
 
 _schema_initialized = False
 _pool = None
+_pool_lock = asyncio.Lock()
 
 
 async def _get_pool():
@@ -33,26 +35,30 @@ async def _get_pool():
     if _pool is not None:
         return _pool
 
-    if not (LAKEBASE_ENDPOINT or LAKEBASE_INSTANCE_NAME or (LAKEBASE_PROJECT and LAKEBASE_BRANCH)):
-        logger.warning("No Lakebase config — thread persistence disabled")
-        return None
+    async with _pool_lock:
+        if _pool is not None:  # double-check after acquiring lock
+            return _pool
 
-    try:
-        from databricks_ai_bridge.lakebase import AsyncLakebasePool
+        if not (LAKEBASE_ENDPOINT or LAKEBASE_INSTANCE_NAME or (LAKEBASE_PROJECT and LAKEBASE_BRANCH)):
+            logger.warning("No Lakebase config — thread persistence disabled")
+            return None
 
-        _pool = AsyncLakebasePool(
-            instance_name=LAKEBASE_INSTANCE_NAME,
-            autoscaling_endpoint=LAKEBASE_ENDPOINT,
-            project=LAKEBASE_PROJECT if not LAKEBASE_ENDPOINT else None,
-            branch=LAKEBASE_BRANCH if not LAKEBASE_ENDPOINT else None,
-        )
-        await _pool.open()
-        logger.info("Lakebase pool created for thread persistence")
-        return _pool
+        try:
+            from databricks_ai_bridge.lakebase import AsyncLakebasePool
 
-    except Exception as e:
-        logger.error(f"Failed to create Lakebase pool: {e}")
-        return None
+            _pool = AsyncLakebasePool(
+                instance_name=LAKEBASE_INSTANCE_NAME,
+                autoscaling_endpoint=LAKEBASE_ENDPOINT,
+                project=LAKEBASE_PROJECT if not LAKEBASE_ENDPOINT else None,
+                branch=LAKEBASE_BRANCH if not LAKEBASE_ENDPOINT else None,
+            )
+            await _pool.open()
+            logger.info("Lakebase pool created for thread persistence")
+            return _pool
+
+        except Exception as e:
+            logger.error(f"Failed to create Lakebase pool: {e}")
+            return None
 
 
 @asynccontextmanager
@@ -183,27 +189,44 @@ async def create_thread(user_id: str, title: str = "New chat") -> dict:
     }
 
 
-async def update_thread_title(thread_id: str, title: str):
-    """Update a thread's title."""
+async def update_thread_title(thread_id: str, title: str, user_id: str = ""):
+    """Update a thread's title. If user_id is provided, only update if the user owns the thread."""
     async with _get_conn() as conn:
         if conn:
             try:
-                await conn.execute(
-                    f"UPDATE {SCHEMA_NAME}.threads SET title = %s, updated_at = NOW() WHERE id = %s",
-                    (title, thread_id),
-                )
+                if user_id:
+                    await conn.execute(
+                        f"UPDATE {SCHEMA_NAME}.threads SET title = %s, updated_at = NOW() WHERE id = %s AND user_id = %s",
+                        (title, thread_id, user_id),
+                    )
+                else:
+                    await conn.execute(
+                        f"UPDATE {SCHEMA_NAME}.threads SET title = %s, updated_at = NOW() WHERE id = %s",
+                        (title, thread_id),
+                    )
             except Exception as e:
                 logger.error(f"Failed to update thread title: {e}")
 
 
-async def save_message(thread_id: str, role: str, content: str):
-    """Save a message to a thread."""
+async def save_message(thread_id: str, role: str, content: str, user_id: str = ""):
+    """Save a message to a thread. If user_id is provided, verify thread ownership first."""
     msg_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
 
     async with _get_conn() as conn:
         if conn:
             try:
+                # Verify thread ownership if user_id is provided
+                if user_id:
+                    cur = await conn.execute(
+                        f"SELECT id FROM {SCHEMA_NAME}.threads WHERE id = %s AND user_id = %s",
+                        (thread_id, user_id),
+                    )
+                    row = await cur.fetchone()
+                    if not row:
+                        logger.warning(f"Thread ownership check failed: thread={thread_id}, user={user_id}")
+                        return
+
                 await conn.execute(
                     f"""INSERT INTO {SCHEMA_NAME}.messages (id, thread_id, role, content, created_at)
                         VALUES (%s, %s, %s, %s, %s)""",
@@ -217,20 +240,30 @@ async def save_message(thread_id: str, role: str, content: str):
                 logger.error(f"Failed to save message: {e}")
 
 
-async def get_messages(thread_id: str) -> list[dict]:
-    """Get all messages in a thread."""
+async def get_messages(thread_id: str, user_id: str = "") -> list[dict]:
+    """Get all messages in a thread. If user_id is provided, verify thread ownership."""
     async with _get_conn() as conn:
         if conn is None:
             return []
 
         try:
-            cur = await conn.execute(
-                f"""SELECT id, role, content, created_at
-                    FROM {SCHEMA_NAME}.messages
-                    WHERE thread_id = %s
-                    ORDER BY created_at ASC""",
-                (thread_id,),
-            )
+            if user_id:
+                cur = await conn.execute(
+                    f"""SELECT m.id, m.role, m.content, m.created_at
+                        FROM {SCHEMA_NAME}.messages m
+                        JOIN {SCHEMA_NAME}.threads t ON t.id = m.thread_id
+                        WHERE m.thread_id = %s AND t.user_id = %s
+                        ORDER BY m.created_at ASC""",
+                    (thread_id, user_id),
+                )
+            else:
+                cur = await conn.execute(
+                    f"""SELECT id, role, content, created_at
+                        FROM {SCHEMA_NAME}.messages
+                        WHERE thread_id = %s
+                        ORDER BY created_at ASC""",
+                    (thread_id,),
+                )
             rows = await cur.fetchall()
             return [
                 {
